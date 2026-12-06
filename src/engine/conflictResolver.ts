@@ -29,7 +29,9 @@ export function buildResumeSummary(
     state.widgets.find((w) => w.id === state.selectedWidgetId)?.title ?? null;
 
   const hasPartialAction =
-    state.partialAction.active || state.partialAction.completedSubsteps.length > 0;
+    state.partialAction.active ||
+    state.partialAction.currentStep > 0 ||
+    state.partialAction.completedSubsteps.length > 0;
   const partialActionStep = `${state.partialAction.currentStep}/${state.partialAction.totalSteps}`;
 
   const parts: string[] = [
@@ -60,17 +62,24 @@ export function buildResumeSummary(
 }
 
 /**
- * Applies a chosen conflict resolution ("local" or "remote") and returns
+ * Applies a chosen conflict resolution ("local", "remote", or "custom") and returns
  * the updated state plus a forced-version delta to converge both devices.
  */
 export function resolveConflictChoice(
   currentState: WorkspaceState,
   conflict: FieldConflict,
-  choice: "local" | "remote",
+  choice: "local" | "remote" | "custom",
   deviceId: string,
-  deviceLabel: string
+  deviceLabel: string,
+  customValue?: unknown
 ): { nextState: WorkspaceState; resolutionDelta: StateDelta } {
-  const chosenValue = choice === "local" ? conflict.localValue : conflict.remoteValue;
+  const chosenValue =
+    choice === "local"
+      ? conflict.localValue
+      : choice === "remote"
+      ? conflict.remoteValue
+      : customValue;
+
   const nextState = setByFieldPath(currentState, conflict.fieldPath, chosenValue);
 
   const resolutionDelta: StateDelta = {

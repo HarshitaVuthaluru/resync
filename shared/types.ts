@@ -86,21 +86,31 @@ export interface ServerWorkspaceRecord {
   version: number;
   state: WorkspaceState;
   fieldVersions: Record<string, FieldVersionMeta>;
+  appliedOpIds: string[];
   lastDeviceId: string;
   lastDeviceLabel: string;
   lastUpdatedAt: number;
   recentDeltas: StateDelta[];
 }
 
+export interface RejectedDeltaInfo {
+  opId: string;
+  fieldPath: string;
+  reason: string;
+}
+
 export interface SyncBatchRequest {
   workspaceId: string;
   deviceId: string;
   deviceLabel: string;
+  actorRole?: UserRole;
   deltas: StateDelta[];
 }
 
 export interface SyncBatchResponse {
   acceptedOpIds: string[];
+  deduplicatedOpIds: string[];
+  rejectedOps: RejectedDeltaInfo[];
   conflicts: FieldConflict[];
   record: ServerWorkspaceRecord;
 }
@@ -115,4 +125,27 @@ export interface ResumeSummary {
   hasPartialAction: boolean;
   partialActionStep: string;
   message: string;
+}
+
+export interface SessionCheckpoint {
+  checkpointId: string;
+  workspaceId: string;
+  label: string;
+  reason: "manual" | "stage-change" | "conflict-resolved" | "reconnect" | "crash-guard";
+  createdAt: number;
+  deviceLabel: string;
+  baseVersion: number;
+  state: WorkspaceState;
+}
+
+export interface RecoveryAnalytics {
+  restorationLatencyMs: number | null;
+  lastSyncLatencyMs: number | null;
+  avgSyncLatencyMs: number | null;
+  syncSamples: number;
+  totalSyncedDeltas: number;
+  deduplicatedDeltas: number;
+  resolvedConflicts: number;
+  retryAttempts: number;
+  lastRestoredAt: number | null;
 }

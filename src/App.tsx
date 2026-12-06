@@ -1,5 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
+  AlertCircle,
   BarChart3,
   Calculator,
   CheckCircle2,
@@ -73,24 +74,37 @@ function WidgetSpark({ widget }: { widget: DashboardWidget }) {
 
 export function App() {
   const workspaceId = useMemo(() => getWorkspaceIdFromUrl(), []);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+
   const {
     deviceId,
     deviceLabel,
     setDeviceLabel,
     state,
     baseVersion,
+    fieldVersions,
     outbox,
     conflicts,
     isOnline,
     simulatedOffline,
+    swStatus,
+    sseStatus,
     toggleSimulatedOffline,
     syncStatus,
+    permissionError,
+    clearPermissionError,
     resumeSummary,
     dismissResumeSummary,
     logs,
+    checkpoints,
+    analytics,
     updateField,
+    changeRole,
     flushOutbox,
     resolveConflict,
+    saveManualCheckpoint,
+    restoreCheckpoint,
+    removeCheckpoint,
     resetWorkspace,
   } = useStateSync(workspaceId);
 
@@ -109,7 +123,6 @@ export function App() {
     );
   });
 
-  // Temporary "What-If" calculations derived live without committing permanently
   const baseMrr = state.widgets.find((w) => w.id === "w-mrr")?.value ?? 148;
   const projectedArr = Math.round(
     baseMrr * 1000 * 12 * (1 + state.tempCalc.growthRatePct / 100)
@@ -171,26 +184,50 @@ export function App() {
         deviceLabel={deviceLabel}
         onChangeDeviceLabel={setDeviceLabel}
         role={state.role}
-        onChangeRole={(role) => void updateField("role", role, true)}
+        onChangeRole={(role) => void changeRole(role)}
         isOnline={isOnline}
         simulatedOffline={simulatedOffline}
-        onToggleOffline={toggleSimulatedOffline}
+        swStatus={swStatus}
+        sseStatus={sseStatus}
+        onToggleOffline={() => void toggleSimulatedOffline()}
         syncStatus={syncStatus}
         baseVersion={baseVersion}
         outboxCount={outbox.length}
         conflictCount={conflicts.length}
         onResetWorkspace={() => void resetWorkspace()}
+        mobileInspectorOpen={mobileInspectorOpen}
+        onToggleMobileInspector={() => setMobileInspectorOpen((prev) => !prev)}
       />
 
       <ConflictModal
         conflicts={conflicts}
-        onResolve={(c, choice) => void resolveConflict(c, choice)}
+        onResolve={(c, choice, customValue) =>
+          void resolveConflict(c, choice, customValue)
+        }
       />
 
-      <main className="mx-auto max-w-7xl px-4 py-6">
+      <main className="mx-auto max-w-7xl px-3 py-5 sm:px-4 sm:py-6">
+        {/* Backend RBAC / Permission Rejection Banner */}
+        {permissionError && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-3 text-xs text-rose-200">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>{permissionError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={clearPermissionError}
+              className="rounded p-1 text-rose-300 hover:bg-rose-900/50"
+              aria-label="Dismiss permission alert"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Cross-Device Reconstruction Banner */}
         {resumeSummary && (
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-indigo-500/40 bg-indigo-950/50 px-5 py-4 shadow-lg">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-indigo-500/40 bg-indigo-950/50 px-4 py-3.5 shadow-lg sm:px-5 sm:py-4">
             <div className="flex items-start gap-3">
               <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300">
                 <Sparkles className="h-5 w-5" />
@@ -218,9 +255,9 @@ export function App() {
           <div className="mb-5 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
             <Lock className="h-4 w-4 shrink-0" />
             <span>
-              <strong>Viewer permission active:</strong> Edits are locked across synced devices.
-              Switch back to <strong>Editor</strong> or <strong>Admin</strong> in the top bar to
-              modify state.
+              <strong>Viewer permission active (enforced on server & UI):</strong> Mutations
+              are rejected by the Express API with HTTP 403. Switch to{" "}
+              <strong>Editor</strong> or <strong>Admin</strong> in the top bar to edit.
             </span>
           </div>
         )}
@@ -242,8 +279,9 @@ export function App() {
                 <button
                   key={stage.id}
                   type="button"
+                  disabled={isReadOnly}
                   onClick={() => setStage(stage.id)}
-                  className={`rounded-xl border p-3 text-left transition ${
+                  className={`rounded-xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-70 ${
                     active
                       ? "border-indigo-500 bg-indigo-500/15 shadow-sm"
                       : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
@@ -265,13 +303,35 @@ export function App() {
           </div>
         </section>
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_390px]">
+          {/* Mobile Collapsible Inspector */}
+          {mobileInspectorOpen && (
+            <div className="lg:hidden">
+              <SyncInspector
+                state={state}
+                outbox={outbox}
+                logs={logs}
+                fieldVersions={fieldVersions}
+                checkpoints={checkpoints}
+                analytics={analytics}
+                baseVersion={baseVersion}
+                deviceId={deviceId}
+                syncStatus={syncStatus}
+                onFlushNow={() => void flushOutbox()}
+                onSaveCheckpoint={(label) => void saveManualCheckpoint(label)}
+                onRestoreCheckpoint={(cp) => void restoreCheckpoint(cp.state, cp.label)}
+                onDeleteCheckpoint={(id) => void removeCheckpoint(id)}
+                isOnline={isOnline}
+              />
+            </div>
+          )}
+
           {/* Left Workspace Area */}
           <div className="space-y-6">
             {/* Dashboard Metadata & Navigation Filters */}
-            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="min-w-[260px] flex-1">
+                <div className="min-w-[220px] flex-1">
                   <label className="block font-mono text-[11px] uppercase tracking-wider text-slate-400">
                     Dashboard Title (Live Operational State)
                   </label>
@@ -279,9 +339,11 @@ export function App() {
                     type="text"
                     disabled={isReadOnly}
                     value={state.title}
-                    onFocus={() => void updateField("ui.focusedField", "title", true)}
+                    onFocus={() => {
+                      if (!isReadOnly) void updateField("ui.focusedField", "title", true);
+                    }}
                     onChange={(e) => void updateField("title", e.target.value)}
-                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base font-semibold text-white focus:border-indigo-500 focus:outline-none disabled:opacity-60"
+                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm font-semibold text-white focus:border-indigo-500 focus:outline-none disabled:opacity-60 sm:text-base"
                   />
                 </div>
 
@@ -291,8 +353,9 @@ export function App() {
                     <button
                       key={tab}
                       type="button"
+                      disabled={isReadOnly}
                       onClick={() => void updateField("ui.activeTab", tab, true)}
-                      className={`rounded-lg px-3 py-1.5 font-medium capitalize transition ${
+                      className={`rounded-lg px-3 py-1.5 font-medium capitalize transition disabled:opacity-60 ${
                         state.ui.activeTab === tab
                           ? "bg-indigo-600 text-white"
                           : "text-slate-400 hover:text-slate-200"
@@ -306,14 +369,15 @@ export function App() {
 
               {/* Search & Filter Tags */}
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="relative min-w-[220px] flex-1">
+                <div className="relative min-w-[200px] flex-1">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
                   <input
                     type="text"
+                    disabled={isReadOnly}
                     value={state.ui.searchQuery}
                     placeholder="Filter widgets (search query syncs too)..."
                     onChange={(e) => void updateField("ui.searchQuery", e.target.value)}
-                    className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-200 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-200 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
                   />
                 </div>
 
@@ -327,7 +391,7 @@ export function App() {
                         type="button"
                         disabled={isReadOnly}
                         onClick={() => toggleFilterTag(tag)}
-                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-60 ${
                           active
                             ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
                             : "border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700"
@@ -342,7 +406,7 @@ export function App() {
             </section>
 
             {/* Widgets Canvas + Selected Component Editor */}
-            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <BarChart3 className="h-4 w-4 text-indigo-400" />
@@ -368,8 +432,9 @@ export function App() {
                     <button
                       key={widget.id}
                       type="button"
+                      disabled={isReadOnly}
                       onClick={() => void updateField("selectedWidgetId", widget.id, true)}
-                      className={`rounded-xl border p-4 text-left transition ${
+                      className={`rounded-xl border p-4 text-left transition disabled:cursor-default ${
                         selected
                           ? "border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-500/40"
                           : "border-slate-800 bg-slate-950/70 hover:border-slate-700"
@@ -393,10 +458,9 @@ export function App() {
                 })}
               </div>
 
-              {/* Selected Component Editor */}
               {selectedWidget && (
                 <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950/80 p-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="font-mono text-xs uppercase tracking-wider text-indigo-300">
                       Editing Selected Component: {selectedWidget.id}
                     </p>
@@ -477,14 +541,14 @@ export function App() {
 
             {/* Temporary Calculations & Unsaved Work Drafts */}
             <section className="grid gap-5 md:grid-cols-2">
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
                 <div className="flex items-center gap-2 text-sm font-bold text-white">
                   <Calculator className="h-4 w-4 text-emerald-400" />
                   Temporary What-If Calculations
                 </div>
                 <p className="mt-1 text-xs text-slate-400">
-                  Transient scratchpad values — survive crashes & offline switches without a manual
-                  Save button.
+                  Transient scratchpad values — survive crashes & offline switches without a
+                  manual Save button.
                 </p>
 
                 <div className="mt-4 space-y-3 text-xs">
@@ -521,7 +585,7 @@ export function App() {
                             Number(e.target.value) || 0
                           )
                         }
-                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none disabled:opacity-60"
                       />
                     </div>
                     <div>
@@ -536,7 +600,7 @@ export function App() {
                             Number(e.target.value) || 0
                           )
                         }
-                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none disabled:opacity-60"
                       />
                     </div>
                   </div>
@@ -558,15 +622,14 @@ export function App() {
                 </div>
               </div>
 
-              {/* Unsaved Work Drafts */}
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
                 <div className="flex items-center gap-2 text-sm font-bold text-white">
                   <FileEdit className="h-4 w-4 text-amber-400" />
                   Unsaved Work Drafts
                 </div>
                 <p className="mt-1 text-xs text-slate-400">
-                  Type notes below, go offline or close tab, and resume the exact unfinished text on
-                  another device.
+                  Type notes below, go offline or close tab, and resume the exact unfinished
+                  text on another device.
                 </p>
                 <div className="mt-4 space-y-3">
                   <div>
@@ -581,7 +644,7 @@ export function App() {
                       onChange={(e) =>
                         void updateField("unsavedDrafts.executiveSummary", e.target.value)
                       }
-                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 p-2.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
                     />
                   </div>
                   <div>
@@ -596,7 +659,7 @@ export function App() {
                       onChange={(e) =>
                         void updateField("unsavedDrafts.alertPolicyNote", e.target.value)
                       }
-                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
+                      className="mt-1 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
                     />
                   </div>
                 </div>
@@ -604,7 +667,7 @@ export function App() {
             </section>
 
             {/* Partially Completed Action */}
-            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2 text-sm font-bold text-white">
@@ -612,8 +675,8 @@ export function App() {
                     Partially Completed Action: {state.partialAction.actionName}
                   </div>
                   <p className="mt-1 text-xs text-slate-400">
-                    Start this 3-step action on Laptop A, pause at Step 1 or 2, and finish it seamlessly
-                    on Tablet B.
+                    Start this 3-step action on Laptop A, pause at Step 1 or 2, and finish it
+                    seamlessly on Tablet B.
                   </p>
                 </div>
 
@@ -678,16 +741,25 @@ export function App() {
             </section>
           </div>
 
-          {/* Right Live Inspector */}
-          <SyncInspector
-            state={state}
-            outbox={outbox}
-            logs={logs}
-            baseVersion={baseVersion}
-            deviceId={deviceId}
-            onFlushNow={() => void flushOutbox()}
-            isOnline={isOnline}
-          />
+          {/* Desktop Right Live Inspector */}
+          <div className="hidden lg:block">
+            <SyncInspector
+              state={state}
+              outbox={outbox}
+              logs={logs}
+              fieldVersions={fieldVersions}
+              checkpoints={checkpoints}
+              analytics={analytics}
+              baseVersion={baseVersion}
+              deviceId={deviceId}
+              syncStatus={syncStatus}
+              onFlushNow={() => void flushOutbox()}
+              onSaveCheckpoint={(label) => void saveManualCheckpoint(label)}
+              onRestoreCheckpoint={(cp) => void restoreCheckpoint(cp.state, cp.label)}
+              onDeleteCheckpoint={(id) => void removeCheckpoint(id)}
+              isOnline={isOnline}
+            />
+          </div>
         </div>
       </main>
     </div>
